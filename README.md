@@ -5,6 +5,7 @@ A web application that recognises handwritten digits (0–9). Draw a digit on th
 ## Features
 - Drawing canvas with Predict and Clear buttons
 - Predicted digit with confidence percentage
+- Multi-digit numbers, drawn with a gap between digits
 - Probability distribution for all 10 digits
 - ANN architecture visualisation
 - Model evaluation dashboard with confusion matrix and training history

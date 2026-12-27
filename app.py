@@ -5,12 +5,13 @@ import json
 from pathlib import Path
 
 import matplotlib.pyplot as plt
+import numpy as np
 import streamlit as st
 import streamlit.components.v1 as components
 from PIL import Image
 from tensorflow import keras
 
-from preprocess import preprocess
+from preprocess import preprocess, split_digits
 
 ROOT = Path(__file__).parent
 BLUE = "#1d3fbb"
@@ -57,32 +58,35 @@ recognise, arch, dash, explain = st.tabs(
     ["Recognise", "Architecture", "Model evaluation", "How it works"])
 
 with recognise:
-    left, right = st.columns([1, 2], gap="large")
-    with left:
-        st.write("Draw one large digit (0 to 9), then press Predict.")
-        value = canvas(key="pad", default=None)
-    with right:
-        if not value or not value.get("image"):
-            st.info("Your prediction will appear here.")
+    st.write("Draw a number, leaving a clear gap between digits, then press Predict.")
+    value = canvas(key="pad", default=None)
+    if not value or not value.get("image"):
+        st.info("Your prediction will appear here.")
+    else:
+        png = base64.b64decode(value["image"].split(",")[1])
+        pieces = split_digits(Image.open(io.BytesIO(png)))
+        if not pieces:
+            st.warning("The canvas is blank. Draw a number first.")
         else:
-            png = base64.b64decode(value["image"].split(",")[1])
-            x = preprocess(Image.open(io.BytesIO(png)))
-            if x is None:
-                st.warning("The canvas is blank. Draw a digit first.")
-            else:
-                probs = load_model().predict(x, verbose=0)[0]
+            xs = np.vstack([preprocess(piece) for piece in pieces])
+            all_probs = load_model().predict(xs, verbose=0)
+            number = "".join(str(i) for i in all_probs.argmax(axis=1))
+            a, b = st.columns(2)
+            a.metric("Predicted number", number)
+            b.metric("Lowest digit confidence", f"{all_probs.max(axis=1).min():.1%}")
+            for n, (x, probs) in enumerate(zip(xs, all_probs), 1):
                 best = int(probs.argmax())
-                a, b, c = st.columns(3)
-                a.metric("Predicted digit", best)
-                b.metric("Confidence", f"{probs[best]:.1%}")
-                c.image(x.reshape(28, 28), width=110, caption="What the ANN sees")
-                fig, ax = plt.subplots(figsize=(8, 3))
+                st.subheader(f"Digit {n}: {best} ({probs[best]:.1%})")
+                left, right = st.columns([1, 4])
+                left.image(x.reshape(28, 28), width=110, caption="What the ANN sees")
+                fig, ax = plt.subplots(figsize=(8, 2.5))
                 bars = ax.bar(range(10), probs * 100, color="#b9c4ea")
                 bars[best].set_color(BLUE)
                 ax.bar_label(bars, fmt="%.1f", fontsize=8)
-                ax.set(xticks=range(10), ylim=(0, 110), xlabel="Digit",
+                ax.set(xticks=range(10), ylim=(0, 115), xlabel="Digit",
                        ylabel="Probability (%)")
-                show(fig)
+                with right:
+                    show(fig)
 
 with arch:
     st.write("Only a few neurons per layer are drawn. The real sizes are labelled.")
@@ -129,7 +133,7 @@ with dash:
 
 with explain:
     st.markdown("""
-1. **Input.** Your drawing is shrunk to 28×28 pixels and unrolled into 784 numbers from 0 to 1.
+1. **Input.** Your drawing is split at the gaps, then each digit is shrunk to 28×28 pixels and unrolled into 784 numbers from 0 to 1.
 2. **Weighted sum.** Each neuron computes `z = w1·x1 + w2·x2 + ... + b`.
 3. **ReLU.** `max(0, z)` in the hidden layers lets the network learn curved patterns.
 4. **Softmax.** Turns the 10 output scores into probabilities that add up to 100%.
